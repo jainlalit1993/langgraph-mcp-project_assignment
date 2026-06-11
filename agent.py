@@ -1,9 +1,9 @@
 # agent.py
 """
-LangGraph + MCP Agent with Human-in-the-Loop
+Inventory Manager Agent with Human-in-the-Loop
 =============================================
-A ReAct agent built with LangGraph that connects to two MCP servers
-(Notes + Calculator) via langchain-mcp-adapters.
+A ReAct agent built with LangGraph that connects to a local inventory MCP server.
+The agent can add items, update stock, list low inventory, and generate reports.
 
 Human-in-the-Loop (HITL):
   In interactive mode, the agent pauses before every tool call and asks
@@ -28,43 +28,28 @@ from langgraph.prebuilt import ToolNode, tools_condition
 from langchain_openai import ChatOpenAI
 
 PROJECT_ROOT = Path(__file__).parent.resolve()
-NOTES_SERVER = str(PROJECT_ROOT / "mcp_servers" / "notes_server.py")
-CALC_SERVER  = str(PROJECT_ROOT / "mcp_servers" / "calculator_server.py")
+INVENTORY_SERVER = str(PROJECT_ROOT / "mcp_servers" / "inventory_server.py")
 
 LLM_MODEL       = os.getenv("LLM_MODEL", "gpt-4o-mini")
 LLM_TEMPERATURE = 0.7
 
-SYSTEM_PROMPT = """You are a helpful AI assistant with access to two sets of tools:
+SYSTEM_PROMPT = """You are an inventory management assistant for a small business.
+You have access to these tools:
 
-1. Notes Tools:
-   - list_notes: List all available markdown notes
-   - read_note: Read a specific note by filename
-   - search_notes: Search across all notes for keywords
+- add_item(name, quantity, unit, reorder_threshold): add a new stock item
+- update_stock(name, quantity_change): increase or decrease stock quantity
+- list_low_stock(): return items below their reorder threshold
+- inventory_report(): return a full inventory summary with totals and item details
 
-2. Calculator Tools:
-   - add: Add two numbers
-   - multiply: Multiply two numbers
-   - divide: Divide two numbers
-   - percentage: Calculate percentage of a value
-   - summarize_numbers: Get statistics for a list of numbers
-
-For general knowledge questions, answer directly without tools.
-When asked about notes, documents, meetings, todos, or project ideas, use the Notes tools.
-When asked to calculate or analyze numbers, use the Calculator tools.
-You can combine tools: read a note, extract numbers, then calculate with them.
-If a tool call was denied by the user, acknowledge it and answer with what you know.
-Format your responses clearly with markdown when appropriate.
+Use tools whenever the user asks to update inventory, check stock levels, or generate a report.
+If the user asks about stock levels or reorder status, prefer list_low_stock or inventory_report.
+If a tool call is denied, explain that you cannot complete the request without the tool.
 """
 
 MCP_CONFIG = {
-    "notes": {
+    "inventory": {
         "command": sys.executable,
-        "args": [NOTES_SERVER],
-        "transport": "stdio",
-    },
-    "calculator": {
-        "command": sys.executable,
-        "args": [CALC_SERVER],
+        "args": [INVENTORY_SERVER],
         "transport": "stdio",
     },
 }
@@ -187,7 +172,7 @@ async def run_interactive_chat():
     print("=" * 60)
     print("  LangGraph + MCP Agent  |  Human-in-the-Loop enabled")
     print("=" * 60)
-    print(f"\nNotes directory : {PROJECT_ROOT / 'notes'}")
+    print(f"\nInventory file : {PROJECT_ROOT / 'data' / 'inventory.json'}")
     print(f"LLM Model       : {LLM_MODEL}")
     print("\nConnecting to MCP servers...")
 
@@ -255,26 +240,15 @@ def print_help():
 Example Questions
 -----------------
 
-Notes:
-  "What notes do I have?"
-  "Read my meeting notes"
-  "Search for anything about budget"
-  "What are the action items from the meeting?"
-  "Summarize all my project ideas"
-
-Calculator:
-  "What is 15% of 250?"
-  "Calculate (45 + 32) x 8"
-  "Give me statistics for: 85, 92, 78, 95, 88"
-
-Combined (read note + calculate):
-  "Read the meeting notes and calculate 15% of the $250K budget"
-  "How many action items are in my todo?"
+Inventory:
+  "We used 50 units of raw cotton today — update the stock"
+  "Which items are running low and need to be reordered?"
+  "Give me a full inventory report"
+  "Add a new item: denim fabric, 200 meters, reorder threshold 40"
 
 HITL demo prompts:
-  "Read my meeting notes"       -> approve list_notes, deny read_note
-  "What is 20% of 500?"         -> deny the percentage tool, see LLM adapt
-  "Search notes for action items, then add 3 + 7"  -> approve first, deny second
+  "We used 50 units of raw cotton today — update the stock"  -> approve update_stock
+  "Which items are running low and need to be reordered?"  -> approve list_low_stock
 
 Commands:
   clear  - Reset conversation memory
@@ -309,7 +283,8 @@ if __name__ == "__main__":
     if "--query" in sys.argv:
         idx = sys.argv.index("--query")
         if idx + 1 < len(sys.argv):
-            asyncio.run(run_single_query(sys.argv[idx + 1]))
+            query = " ".join(sys.argv[idx + 1:])
+            asyncio.run(run_single_query(query))
         else:
             print('Usage: python agent.py --query "your question here"')
     else:
